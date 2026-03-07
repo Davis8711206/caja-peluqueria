@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="no">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Caja">
 <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect fill='%23C4956A' width='100' height='100' rx='20'/><text x='50' y='68' font-size='55' text-anchor='middle' fill='white'>✂️</text></svg>">
@@ -551,86 +551,35 @@ function buildMonthWb(y, m) {
   return { ws, name: (monthName(m)+' '+y).substring(0,31) };
 }
 
-// Detect if running as PWA (standalone mode on iOS)
-function isStandalone() {
-  return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-}
-
 function shareFile(wb, filename) {
   try {
     const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const file = new File([blob], filename, { type: blob.type });
 
-    // Try Web Share API first (best UX on iOS)
+    // Web Share API — opens iOS native share sheet
     if (typeof navigator.share === 'function' && navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file] }).then(() => {
         showToast('✅ Excel compartido');
       }).catch(err => {
-        if (err.name !== 'AbortError') {
-          // Share failed, try download
-          triggerDownload(blob, filename);
-        }
+        if (err.name !== 'AbortError') showToast('⚠️ Compartir cancelado');
       });
-      return;
+    } else {
+      // Non-iOS or old browser: standard download
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 3000);
+      showToast('📊 Excel descargado');
     }
-
-    // Fallback to download
-    triggerDownload(blob, filename);
-
   } catch(e) {
-    // Last resort: generate CSV instead
-    showToast('⚠️ Error XLSX. Generando CSV...');
+    showToast('⚠️ Error: ' + e.message);
     console.error('Export error:', e);
-    exportAsCSV();
   }
-}
-
-function triggerDownload(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  
-  // On iOS standalone/PWA, window.open works better than <a> click
-  if (isStandalone()) {
-    window.location.href = url;
-    showToast('📊 Descargando Excel...');
-    return;
-  }
-
-  // Standard browser: use <a> click
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => {
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 3000);
-  showToast('📊 Excel generado');
-}
-
-// CSV fallback — guaranteed to work everywhere
-function exportAsCSV() {
-  const y = summaryMonth.getFullYear(), m = summaryMonth.getMonth();
-  const mr = records.filter(r => { const d = new Date(r.date); return d.getFullYear() === y && d.getMonth() === m; })
-    .sort((a, b) => new Date(a.date) - new Date(b.date));
-  if (!mr.length) { showToast('⚠️ No hay datos'); return; }
-  let csv = 'Fecha;Hora;Cliente;Servicio;Importe\n';
-  mr.forEach(r => {
-    csv += `${fmtDateFull(new Date(r.date))};${fmtTime(new Date(r.date))};${r.client||''};${r.service||''};${r.amount.toFixed(2).replace('.',',')}\n`;
-  });
-  const total = mr.reduce((s,r)=>s+r.amount,0);
-  csv += `;;;TOTAL;${total.toFixed(2).replace('.',',')}\n`;
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Caja_${monthName(m)}_${y}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 3000);
-  showToast('📊 CSV generado');
 }
 
 function exportMonth() {
